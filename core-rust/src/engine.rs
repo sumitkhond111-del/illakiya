@@ -1,7 +1,32 @@
-use crate::dictionary::Dictionary;
+use crate::dictionary::{Dictionary, DictionaryError};
 use crate::layout::LayoutDef;
 use crate::sandhi::AdhanSandhi;
+use std::fmt;
 use std::sync::Arc;
+
+/// Errors returned by `KeyboardEngine` across the FFI boundary.
+#[derive(Debug, uniffi::Error)]
+pub enum EngineError {
+    Dictionary { message: String },
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EngineError::Dictionary { message } => write!(f, "{}", message),
+        }
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+impl From<DictionaryError> for EngineError {
+    fn from(err: DictionaryError) -> Self {
+        EngineError::Dictionary {
+            message: err.to_string(),
+        }
+    }
+}
 
 #[derive(uniffi::Object)]
 pub struct KeyboardEngine {
@@ -52,7 +77,7 @@ impl KeyboardEngine {
         output
     }
 
-    fn handle_special(&self, state: &mut EngineState, key: &str) -> String {
+    fn handle_special(&self, state: &mut EngineState, key: &str) -> Result<String, EngineError> {
         match key {
             " " | "space" => {
                 let mut output = String::new();
@@ -62,13 +87,13 @@ impl KeyboardEngine {
                     output.push_str(&pending);
                 }
                 if !state.current_word.is_empty() {
-                    self.dict.record_usage_str(&state.current_word);
+                    self.dict.record_usage_str(&state.current_word)?;
                     state.words.push(state.current_word.clone());
                     state.current_word.clear();
                 }
                 output.push(' ');
                 state.buffer.push(' ');
-                output
+                Ok(output)
             }
             "backspace" => {
                 if state.pending_consonant.is_some() {
@@ -79,7 +104,7 @@ impl KeyboardEngine {
                 } else if !state.buffer.is_empty() {
                     state.buffer.pop();
                 }
-                "\x08".to_string()
+                Ok("\x08".to_string())
             }
             "enter" => {
                 let mut output = String::new();
@@ -94,11 +119,11 @@ impl KeyboardEngine {
                 }
                 output.push('\n');
                 state.buffer.push('\n');
-                output
+                Ok(output)
             }
             "nedil" | "swipe_up" => {
                 state.nedil_active = true;
-                String::new()
+                Ok(String::new())
             }
             "clear" => {
                 // Inline reset: avoids re-locking self.state (deadlock)
@@ -107,7 +132,7 @@ impl KeyboardEngine {
                 state.nedil_active = false;
                 state.words.clear();
                 state.current_word.clear();
-                String::new()
+                Ok(String::new())
             }
             _ => {
                 let mut output = String::new();
@@ -119,7 +144,7 @@ impl KeyboardEngine {
                 state.buffer.push_str(key);
                 state.current_word.push_str(key);
                 output.push_str(key);
-                output
+                Ok(output)
             }
         }
     }
@@ -128,10 +153,10 @@ impl KeyboardEngine {
 #[uniffi::export]
 impl KeyboardEngine {
     #[uniffi::constructor]
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self {
+    pub fn new() -> Result<Arc<Self>, EngineError> {
+        Ok(Arc::new(Self {
             layout: LayoutDef::load_pm0100(),
-            dict: Dictionary::new(),
+            dict: Dictionary::new()?,
             sandhi: AdhanSandhi::new(),
             state: std::sync::RwLock::new(EngineState {
                 buffer: String::new(),
@@ -140,14 +165,14 @@ impl KeyboardEngine {
                 words: Vec::new(),
                 current_word: String::new(),
             }),
-        })
+        }))
     }
 
     pub fn toggle_nedil(&self) {
         self.state.write().unwrap().nedil_active ^= true;
     }
 
-    pub fn process_input(&self, key: String) -> String {
+    pub fn process_input(&self, key: String) -> Result<String, EngineError> {
         let mut state = self.state.write().unwrap();
 
         let vowel = self
@@ -159,26 +184,26 @@ impl KeyboardEngine {
         }
 
         if let Some(vowel) = vowel {
-            return self.handle_vowel(&mut state, &vowel);
+            return Ok(self.handle_vowel(&mut state, &vowel));
         }
 
         if let Some(consonant) = self.layout.base_lookup(&key).cloned() {
-            return self.handle_consonant(&mut state, &consonant);
+            return Ok(self.handle_consonant(&mut state, &consonant));
         }
 
         self.handle_special(&mut state, &key)
     }
 
-    pub fn get_suggestions(&self, limit: u32) -> Vec<String> {
+    pub fn get_suggestions(&self, limit: u32) -> Result<Vec<String>, EngineError> {
         let state = self.state.read().unwrap();
         if state.current_word.is_empty() && state.pending_consonant.is_none() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut prefix = state.current_word.clone();
         if let Some(ref pending) = state.pending_consonant {
             prefix.push_str(pending);
         }
-        self.dict.suggest_prefix(&prefix, limit)
+        Ok(self.dict.suggest_prefix(&prefix, limit)?)
     }
 
     pub fn get_sandhi_suggestion(&self) -> Option<String> {
@@ -198,7 +223,7 @@ impl KeyboardEngine {
         }
     }
 
-    pub fn accept_suggestion(&self, suggestion: String) -> String {
+    pub fn accept_suggestion(&self, suggestion: String) -> Result<String, EngineError> {
         let mut state = self.state.write().unwrap();
         let current_len = state.current_word.len();
         let buf_len = state.buffer.len();
@@ -208,8 +233,8 @@ impl KeyboardEngine {
         state.buffer.push_str(&suggestion);
         state.current_word = suggestion.clone();
         state.pending_consonant = None;
-        self.dict.record_usage_str(&suggestion);
-        suggestion
+        self.dict.record_usage_str(&suggestion)?;
+        Ok(suggestion)
     }
 
     pub fn is_valid_word(&self, word: String) -> bool {
@@ -270,33 +295,33 @@ mod tests {
 
     #[test]
     fn test_vowel_standalone() {
-        let eng = KeyboardEngine::new();
-        assert_eq!(eng.process_input("z".to_string()), "அ");
+        let eng = KeyboardEngine::new().unwrap();
+        assert_eq!(eng.process_input("z".to_string()).unwrap(), "அ");
     }
 
     #[test]
     fn test_consonant_then_vowel() {
-        let eng = KeyboardEngine::new();
-        assert_eq!(eng.process_input("q".to_string()), "");
-        assert_eq!(eng.process_input("z".to_string()), "க");
+        let eng = KeyboardEngine::new().unwrap();
+        assert_eq!(eng.process_input("q".to_string()).unwrap(), "");
+        assert_eq!(eng.process_input("z".to_string()).unwrap(), "க");
     }
 
     #[test]
     fn test_long_vowel_nedil() {
-        let eng = KeyboardEngine::new();
-        eng.process_input("q".to_string());
-        eng.process_input("nedil".to_string());
-        assert_eq!(eng.process_input("z".to_string()), "கா");
+        let eng = KeyboardEngine::new().unwrap();
+        eng.process_input("q".to_string()).unwrap();
+        eng.process_input("nedil".to_string()).unwrap();
+        assert_eq!(eng.process_input("z".to_string()).unwrap(), "கா");
     }
 
     #[test]
     fn test_suggestions() {
-        let eng = KeyboardEngine::new();
-        eng.process_input("u".to_string()); // த்
-        eng.process_input("z".to_string()); // த
-        eng.process_input("p".to_string()); // ம்
-        eng.process_input("x".to_string()); // மி
-        let suggestions = eng.get_suggestions(5);
+        let eng = KeyboardEngine::new().unwrap();
+        eng.process_input("u".to_string()).unwrap(); // த்
+        eng.process_input("z".to_string()).unwrap(); // த
+        eng.process_input("p".to_string()).unwrap(); // ம்
+        eng.process_input("x".to_string()).unwrap(); // மி
+        let suggestions = eng.get_suggestions(5).unwrap();
         assert!(
             suggestions.iter().any(|s| s.contains("தமிழ")),
             "Expected suggestion containing 'தமிழ', got: {:?}",
@@ -306,9 +331,9 @@ mod tests {
 
     #[test]
     fn test_word_boundary_tracking() {
-        let eng = KeyboardEngine::new();
-        eng.process_input("z".to_string()); // அ
-        eng.process_input(" ".to_string()); // space -> word boundary
+        let eng = KeyboardEngine::new().unwrap();
+        eng.process_input("z".to_string()).unwrap(); // அ
+        eng.process_input(" ".to_string()).unwrap(); // space -> word boundary
         let state = eng.state.read().unwrap();
         assert_eq!(state.words.len(), 1);
         assert_eq!(state.words[0], "அ");
@@ -317,43 +342,43 @@ mod tests {
 
     #[test]
     fn test_dictionary_lookup() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         assert!(eng.is_valid_word("நான்".to_string()));
         assert!(!eng.is_valid_word("abcdef".to_string()));
     }
 
     #[test]
     fn test_current_word_tracking() {
-        let eng = KeyboardEngine::new();
-        eng.process_input("u".to_string()); // த்
-        eng.process_input("z".to_string()); // த committed
+        let eng = KeyboardEngine::new().unwrap();
+        eng.process_input("u".to_string()).unwrap(); // த்
+        eng.process_input("z".to_string()).unwrap(); // த committed
         assert_eq!(eng.get_current_word(), "த");
-        eng.process_input("p".to_string()); // ம் pending
+        eng.process_input("p".to_string()).unwrap(); // ம் pending
         assert_eq!(eng.get_current_word(), "தம்");
     }
 
     #[test]
     fn test_dictionary_size() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         assert!(eng.dictionary_size() >= 100);
     }
 
     #[test]
     fn test_accept_suggestion() {
-        let eng = KeyboardEngine::new();
-        eng.process_input("u".to_string()); // த்
-        eng.process_input("z".to_string()); // த
-        let result = eng.accept_suggestion("தமிழ்".to_string());
+        let eng = KeyboardEngine::new().unwrap();
+        eng.process_input("u".to_string()).unwrap(); // த்
+        eng.process_input("z".to_string()).unwrap(); // த
+        let result = eng.accept_suggestion("தமிழ்".to_string()).unwrap();
         assert_eq!(result, "தமிழ்");
         assert_eq!(eng.get_current_word(), "தமிழ்");
     }
 
     #[test]
     fn test_clear_resets_state() {
-        let eng = KeyboardEngine::new();
-        eng.process_input("z".to_string()); // அ
-        eng.process_input("q".to_string()); // க் pending
-        eng.process_input("clear".to_string());
+        let eng = KeyboardEngine::new().unwrap();
+        eng.process_input("z".to_string()).unwrap(); // அ
+        eng.process_input("q".to_string()).unwrap(); // க் pending
+        eng.process_input("clear".to_string()).unwrap();
         assert_eq!(eng.get_buffer(), "");
         assert_eq!(eng.get_current_word(), "");
         assert!(eng.get_pending().is_none());
@@ -361,9 +386,9 @@ mod tests {
 
     #[test]
     fn test_full_sentence() {
-        let eng = KeyboardEngine::new();
-        eng.process_input("i".to_string()); // ந்
-        eng.process_input("z".to_string()); // ந
+        let eng = KeyboardEngine::new().unwrap();
+        eng.process_input("i".to_string()).unwrap(); // ந்
+        eng.process_input("z".to_string()).unwrap(); // ந
         let buf = eng.get_buffer();
         assert!(!buf.is_empty());
     }
