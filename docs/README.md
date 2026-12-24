@@ -33,6 +33,7 @@ This file is the canonical map of the docs tree.
 | [`architecture/TAMIL_FONTS_PLAN.md`](architecture/TAMIL_FONTS_PLAN.md) | orange | 2027-01-23 | 3-cycle plan for `thamizha/tamil-fonts` import and AI Tamil font generation |
 | [`architecture/TAMIL_FONTS_CYCLE_1.md`](architecture/TAMIL_FONTS_CYCLE_1.md) | orange | 2027-01-23 | Cycle 1: Thamizha font corpus import, license ledger, shaping QA, and Font Studio |
 | [`architecture/TAMIL_FONTS_CYCLE_2.md`](architecture/TAMIL_FONTS_CYCLE_2.md) | orange | 2027-01-23 | Cycle 2: AI description → Font Design Spec JSON and parametric OFL Tamil font compiler |
+| [`architecture/TAMIL_FONTS_CYCLE_3.md`](architecture/TAMIL_FONTS_CYCLE_3.md) | orange | 2027-01-23 | Cycle 3: AI 24-glyph seed synthesis, few-shot Tamil completion, `tml2` assembly, and legibility QA |
 
 ## Rules
 
