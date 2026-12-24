@@ -26,6 +26,13 @@ This file is the canonical map of the docs tree.
 | [`research/SANGAM-MODEL.md`](research/SANGAM-MODEL.md) | Sangam Tamil model research |
 | [`research/huffman-map.md`](research/huffman-map.md) | PM0100 frequency map |
 
+## Architecture plans (orange / draft)
+
+| Document | Color | Expires | Covers |
+|---|---|---|---|
+| [`architecture/TAMIL_FONTS_PLAN.md`](architecture/TAMIL_FONTS_PLAN.md) | orange | 2027-01-23 | 3-cycle plan for `thamizha/tamil-fonts` import and AI Tamil font generation |
+| [`architecture/TAMIL_FONTS_CYCLE_1.md`](architecture/TAMIL_FONTS_CYCLE_1.md) | orange | 2027-01-23 | Cycle 1: Thamizha font corpus import, license ledger, shaping QA, and Font Studio |
+
 ## Rules
 
 - One H1; a `Status:`/`Owner:`/`Verified:` header on new or rewritten docs.
