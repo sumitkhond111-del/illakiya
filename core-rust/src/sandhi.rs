@@ -11,7 +11,24 @@
 //!   8. Idaiyinam insertion
 
 use crate::tamil;
+use std::fmt;
 use std::sync::Arc;
+
+/// Errors returned by `AdhanSandhi` across the FFI boundary.
+#[derive(Debug, uniffi::Error)]
+pub enum SandhiError {
+    LockPoisoned { message: String },
+}
+
+impl fmt::Display for SandhiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SandhiError::LockPoisoned { message } => write!(f, "{}", message),
+        }
+    }
+}
+
+impl std::error::Error for SandhiError {}
 
 /// Pulli (்) byte length in UTF-8
 const PULLI_LEN: usize = 3;
@@ -228,19 +245,37 @@ impl AdhanSandhi {
     }
 
     /// Record a user correction for future learning/training data export.
-    pub fn record_correction(&self, word1: String, word2: String, expected: String) {
+    pub fn record_correction(
+        &self,
+        word1: String,
+        word2: String,
+        expected: String,
+    ) -> Result<(), SandhiError> {
         let rule_applied = format!("{:?}", self.analyze(&word1, &word2).rule);
-        self.corrections.write().unwrap().push(SandhiCorrection {
+        let mut corrections = self
+            .corrections
+            .write()
+            .map_err(|_| SandhiError::LockPoisoned {
+                message: "sandhi corrections lock poisoned".to_string(),
+            })?;
+        corrections.push(SandhiCorrection {
             word1,
             word2,
             expected,
             rule_applied,
         });
+        Ok(())
     }
 
     /// Get the number of recorded user corrections.
-    pub fn get_corrections_count(&self) -> u32 {
-        self.corrections.read().unwrap().len() as u32
+    pub fn get_corrections_count(&self) -> Result<u32, SandhiError> {
+        let corrections = self
+            .corrections
+            .read()
+            .map_err(|_| SandhiError::LockPoisoned {
+                message: "sandhi corrections lock poisoned".to_string(),
+            })?;
+        Ok(corrections.len() as u32)
     }
 }
 
@@ -305,7 +340,28 @@ mod tests {
     #[test]
     fn test_correction_recording() {
         let s = AdhanSandhi::new();
-        s.record_correction("பூ".to_string(), "கொடி".to_string(), "பூக்கொடி".to_string());
-        assert_eq!(s.get_corrections_count(), 1);
+        s.record_correction("பூ".to_string(), "கொடி".to_string(), "பூக்கொடி".to_string())
+            .unwrap();
+        assert_eq!(s.get_corrections_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn test_poisoned_lock_returns_error() {
+        let s = AdhanSandhi::new();
+        let s_clone = Arc::clone(&s);
+        let _ = std::thread::spawn(move || {
+            let _guard = s_clone.corrections.write().unwrap();
+            panic!("poison corrections lock");
+        })
+        .join();
+
+        assert!(matches!(
+            s.record_correction("பூ".to_string(), "கொடி".to_string(), "பூக்கொடி".to_string()),
+            Err(SandhiError::LockPoisoned { .. })
+        ));
+        assert!(matches!(
+            s.get_corrections_count(),
+            Err(SandhiError::LockPoisoned { .. })
+        ));
     }
 }
