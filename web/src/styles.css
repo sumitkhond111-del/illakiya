@@ -810,11 +810,102 @@ a {
 }
 
 .fontPreviewText {
-  font-size: 1.35rem;
+  font-size: 1.25rem;
   color: var(--text);
+  overflow-wrap: anywhere;
+  max-width: 92%;
 }
 
 .fontRationale {
   font-size: 0.82rem;
   color: var(--muted);
+}
+
+/* ---------- Swaram / Akshara / Etymology Drawer ---------- */
+
+.swaramList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.swaramCard {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.swaramHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.swaramWord {
+  font-size: 1.08rem;
+}
+
+.aksharaGrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.aksharaTile {
+  min-width: 72px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.aksharaTile.cls-uyir {
+  border-color: #2f6fdb;
+  background: var(--tint);
+}
+
+.aksharaTile.cls-mei {
+  border-color: #9e6b00;
+}
+
+.aksharaTile.cls-grantha {
+  border-color: #7a3db8;
+}
+
+.aksharaTile.cls-aytham {
+  border-color: #0e7a5a;
+}
+
+.akGlyph {
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.akParts {
+  font-size: 0.72rem;
+  color: var(--cobalt-text);
+}
+
+.akCls {
+  font-size: 0.68rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.akCode {
+  font-size: 0.62rem;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }

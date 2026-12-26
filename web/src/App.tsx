@@ -5,6 +5,7 @@ import { KeyDrawer } from './components/KeyDrawer';
 import { Markdown } from './components/Markdown';
 import { NotesDrawer } from './components/NotesDrawer';
 import { SpeakButton } from './components/SpeakButton';
+import { SwaramDrawer } from './components/SwaramDrawer';
 import { streamChat, type ChatTurn } from './lib/api';
 import { askAvai, pulavarLabel, resolveAvaiBaseUrl } from './lib/avai-client';
 import { createNote, loadNotes, saveNotes, type LocalNote } from './lib/notes';
@@ -49,7 +50,7 @@ function historyTurns(messages: Message[]): ChatTurn[] {
   return turns;
 }
 
-type DrawerKind = 'none' | 'keys' | 'notes' | 'fonts';
+type DrawerKind = 'none' | 'keys' | 'notes' | 'fonts' | 'swaram';
 
 export default function App() {
   const [messages, setMessages] = useState<Message[]>(loadChat);
@@ -259,6 +260,9 @@ export default function App() {
 
   const topTools = (
     <div className="topActions">
+      <button type="button" className="ghostBtn small" onClick={() => setDrawer('swaram')}>
+        சுவரம்
+      </button>
       <button type="button" className="ghostBtn small" onClick={() => setDrawer('notes')}>
         குறிப்பு ({notes.length})
       </button>
@@ -341,6 +345,14 @@ export default function App() {
         <button
           type="button"
           className="chip"
+          onClick={() => setDrawer('swaram')}
+          title="சுவரம் · தமிழ் எழுத்துக்கூட்டு, உருபன் மற்றும் வேர்ச்சொல் பகுப்பாய்வு"
+        >
+          சுவரம் · Swaram
+        </button>
+        <button
+          type="button"
+          className="chip"
           onClick={() => void sendToAvai()}
           disabled={!draft.trim() || busy}
           title="சங்க அவை / புலவர்களிடம் கேள் · Ask Yazhi Sangam Avai"
@@ -371,6 +383,16 @@ export default function App() {
         />
       ) : null}
       {drawer === 'fonts' ? <FontDrawer onClose={() => setDrawer('none')} /> : null}
+      {drawer === 'swaram' ? (
+        <SwaramDrawer
+          initialText={draft}
+          onAskAvaiEtymology={(prompt) => {
+            setDraft(prompt);
+            inputRef.current?.focus();
+          }}
+          onClose={() => setDrawer('none')}
+        />
+      ) : null}
     </>
   );
 
