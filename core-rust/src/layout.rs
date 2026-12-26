@@ -1,5 +1,34 @@
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::fmt;
+
+/// Errors that can occur when loading or parsing a keyboard layout.
+#[derive(Debug)]
+pub enum LayoutError {
+    InvalidJson(serde_json::Error),
+}
+
+impl fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LayoutError::InvalidJson(err) => write!(f, "invalid layout JSON: {}", err),
+        }
+    }
+}
+
+impl std::error::Error for LayoutError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            LayoutError::InvalidJson(err) => Some(err),
+        }
+    }
+}
+
+impl From<serde_json::Error> for LayoutError {
+    fn from(err: serde_json::Error) -> Self {
+        LayoutError::InvalidJson(err)
+    }
+}
 
 #[derive(Debug, Deserialize, Clone)]
 pub struct LayoutDef {
@@ -25,9 +54,13 @@ pub struct Modifiers {
 }
 
 impl LayoutDef {
-    pub fn load_pm0100() -> Self {
+    pub fn from_json(json: &str) -> Result<Self, LayoutError> {
+        Ok(serde_json::from_str(json)?)
+    }
+
+    pub fn load_pm0100() -> Result<Self, LayoutError> {
         let json = include_str!("../../data/layouts/pm0100.json");
-        serde_json::from_str(json).expect("Invalid pm0100.json")
+        Self::from_json(json)
     }
 
     pub fn base_lookup(&self, key: &str) -> Option<&String> {
@@ -67,21 +100,28 @@ mod tests {
 
     #[test]
     fn test_load_pm0100() {
-        let layout = LayoutDef::load_pm0100();
+        let layout = LayoutDef::load_pm0100().unwrap();
         assert_eq!(layout.name, "pm0100");
         assert_eq!(layout.total_characters, 247);
         assert_eq!(layout.modifiers.combinations.len(), 216);
     }
 
     #[test]
+    fn test_load_invalid_json_returns_error() {
+        let err = LayoutDef::from_json("{ invalid json").unwrap_err();
+        assert!(matches!(err, LayoutError::InvalidJson(_)));
+        assert!(err.to_string().contains("invalid layout JSON"));
+    }
+
+    #[test]
     fn test_all_consonants_present() {
-        let layout = LayoutDef::load_pm0100();
+        let layout = LayoutDef::load_pm0100().unwrap();
         assert_eq!(layout.layers.base.len(), 19); // 18 mei + ayutham
     }
 
     #[test]
     fn test_combine_ka() {
-        let layout = LayoutDef::load_pm0100();
+        let layout = LayoutDef::load_pm0100().unwrap();
         assert_eq!(layout.combine("க்", "அ").unwrap(), "க");
         assert_eq!(layout.combine("க்", "ஆ").unwrap(), "கா");
         assert_eq!(layout.combine("க்", "ஐ").unwrap(), "கை");
@@ -89,7 +129,7 @@ mod tests {
 
     #[test]
     fn test_combine_all_vowels_for_one_consonant() {
-        let layout = LayoutDef::load_pm0100();
+        let layout = LayoutDef::load_pm0100().unwrap();
         let vowels = ["அ", "ஆ", "இ", "ஈ", "உ", "ஊ", "எ", "ஏ", "ஐ", "ஒ", "ஓ", "ஔ"];
         for v in vowels {
             assert!(layout.combine("த்", v).is_some(), "Missing combo: த்+{}", v);
@@ -98,7 +138,7 @@ mod tests {
 
     #[test]
     fn test_all_pm0100_characters_generated() {
-        let layout = LayoutDef::load_pm0100();
+        let layout = LayoutDef::load_pm0100().unwrap();
         let mut chars = std::collections::HashSet::new();
 
         for cons in layout.layers.base.values() {

@@ -1,5 +1,5 @@
 use crate::dictionary::Dictionary;
-use crate::layout::LayoutDef;
+use crate::layout::{LayoutDef, LayoutError};
 use crate::sandhi::AdhanSandhi;
 use std::fmt;
 use std::sync::{Arc, RwLockReadGuard, RwLockWriteGuard};
@@ -8,17 +8,27 @@ use std::sync::{Arc, RwLockReadGuard, RwLockWriteGuard};
 #[derive(Debug, uniffi::Error)]
 pub enum EngineError {
     LockPoisoned { message: String },
+    LayoutInit { message: String },
 }
 
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EngineError::LockPoisoned { message } => write!(f, "{}", message),
+            EngineError::LayoutInit { message } => write!(f, "{}", message),
         }
     }
 }
 
 impl std::error::Error for EngineError {}
+
+impl From<LayoutError> for EngineError {
+    fn from(err: LayoutError) -> Self {
+        EngineError::LayoutInit {
+            message: err.to_string(),
+        }
+    }
+}
 
 #[derive(uniffi::Object)]
 pub struct KeyboardEngine {
@@ -157,9 +167,9 @@ impl KeyboardEngine {
 #[uniffi::export]
 impl KeyboardEngine {
     #[uniffi::constructor]
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self {
-            layout: LayoutDef::load_pm0100(),
+    pub fn new() -> Result<Arc<Self>, EngineError> {
+        Ok(Arc::new(Self {
+            layout: LayoutDef::load_pm0100()?,
             dict: Dictionary::new(),
             sandhi: AdhanSandhi::new(),
             state: std::sync::RwLock::new(EngineState {
@@ -169,7 +179,7 @@ impl KeyboardEngine {
                 words: Vec::new(),
                 current_word: String::new(),
             }),
-        })
+        }))
     }
 
     pub fn toggle_nedil(&self) -> Result<(), EngineError> {
@@ -303,20 +313,20 @@ mod tests {
 
     #[test]
     fn test_vowel_standalone() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         assert_eq!(eng.process_input("z".to_string()).unwrap(), "அ");
     }
 
     #[test]
     fn test_consonant_then_vowel() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         assert_eq!(eng.process_input("q".to_string()).unwrap(), "");
         assert_eq!(eng.process_input("z".to_string()).unwrap(), "க");
     }
 
     #[test]
     fn test_long_vowel_nedil() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         eng.process_input("q".to_string()).unwrap();
         eng.process_input("nedil".to_string()).unwrap();
         assert_eq!(eng.process_input("z".to_string()).unwrap(), "கா");
@@ -324,7 +334,7 @@ mod tests {
 
     #[test]
     fn test_suggestions() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         eng.process_input("u".to_string()).unwrap(); // த்
         eng.process_input("z".to_string()).unwrap(); // த
         eng.process_input("p".to_string()).unwrap(); // ம்
@@ -339,7 +349,7 @@ mod tests {
 
     #[test]
     fn test_word_boundary_tracking() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         eng.process_input("z".to_string()).unwrap(); // அ
         eng.process_input(" ".to_string()).unwrap(); // space -> word boundary
         let state = eng.state.read().unwrap();
@@ -350,14 +360,14 @@ mod tests {
 
     #[test]
     fn test_dictionary_lookup() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         assert!(eng.is_valid_word("நான்".to_string()));
         assert!(!eng.is_valid_word("abcdef".to_string()));
     }
 
     #[test]
     fn test_current_word_tracking() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         eng.process_input("u".to_string()).unwrap(); // த்
         eng.process_input("z".to_string()).unwrap(); // த committed
         assert_eq!(eng.get_current_word().unwrap(), "த");
@@ -367,13 +377,13 @@ mod tests {
 
     #[test]
     fn test_dictionary_size() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         assert!(eng.dictionary_size() >= 100);
     }
 
     #[test]
     fn test_accept_suggestion() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         eng.process_input("u".to_string()).unwrap(); // த்
         eng.process_input("z".to_string()).unwrap(); // த
         let result = eng.accept_suggestion("தமிழ்".to_string()).unwrap();
@@ -383,7 +393,7 @@ mod tests {
 
     #[test]
     fn test_clear_resets_state() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         eng.process_input("z".to_string()).unwrap(); // அ
         eng.process_input("q".to_string()).unwrap(); // க் pending
         eng.process_input("clear".to_string()).unwrap();
@@ -394,7 +404,7 @@ mod tests {
 
     #[test]
     fn test_full_sentence() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         eng.process_input("i".to_string()).unwrap(); // ந்
         eng.process_input("z".to_string()).unwrap(); // ந
         let buf = eng.get_buffer().unwrap();
@@ -403,7 +413,7 @@ mod tests {
 
     #[test]
     fn test_poisoned_state_lock_returns_error() {
-        let eng = KeyboardEngine::new();
+        let eng = KeyboardEngine::new().unwrap();
         let eng_clone = Arc::clone(&eng);
         let _ = std::thread::spawn(move || {
             let _guard = eng_clone.state.write().unwrap();
@@ -452,5 +462,14 @@ mod tests {
             Err(EngineError::LockPoisoned { .. })
         ));
         assert!(matches!(eng.reset(), Err(EngineError::LockPoisoned { .. })));
+    }
+
+    #[test]
+    fn test_layout_error_maps_to_engine_error() {
+        let layout_err = LayoutDef::from_json("{ invalid json").unwrap_err();
+        assert!(matches!(
+            EngineError::from(layout_err),
+            EngineError::LayoutInit { .. }
+        ));
     }
 }
