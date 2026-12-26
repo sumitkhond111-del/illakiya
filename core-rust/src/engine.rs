@@ -1,24 +1,36 @@
 use crate::dictionary::{Dictionary, DictionaryError};
-use crate::layout::LayoutDef;
+use crate::layout::{LayoutDef, LayoutError};
 use crate::sandhi::AdhanSandhi;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, RwLockReadGuard, RwLockWriteGuard};
 
 /// Errors returned by `KeyboardEngine` across the FFI boundary.
 #[derive(Debug, uniffi::Error)]
 pub enum EngineError {
+    LockPoisoned { message: String },
+    LayoutInit { message: String },
     Dictionary { message: String },
 }
 
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            EngineError::LockPoisoned { message } => write!(f, "{}", message),
+            EngineError::LayoutInit { message } => write!(f, "{}", message),
             EngineError::Dictionary { message } => write!(f, "{}", message),
         }
     }
 }
 
 impl std::error::Error for EngineError {}
+
+impl From<LayoutError> for EngineError {
+    fn from(err: LayoutError) -> Self {
+        EngineError::LayoutInit {
+            message: err.to_string(),
+        }
+    }
+}
 
 impl From<DictionaryError> for EngineError {
     fn from(err: DictionaryError) -> Self {
@@ -46,6 +58,18 @@ struct EngineState {
 
 // Private helpers — not exported via FFI
 impl KeyboardEngine {
+    fn read_state(&self) -> Result<RwLockReadGuard<'_, EngineState>, EngineError> {
+        self.state.read().map_err(|_| EngineError::LockPoisoned {
+            message: "keyboard engine state lock poisoned".to_string(),
+        })
+    }
+
+    fn write_state(&self) -> Result<RwLockWriteGuard<'_, EngineState>, EngineError> {
+        self.state.write().map_err(|_| EngineError::LockPoisoned {
+            message: "keyboard engine state lock poisoned".to_string(),
+        })
+    }
+
     fn handle_vowel(&self, state: &mut EngineState, vowel: &str) -> String {
         if let Some(consonant) = state.pending_consonant.take() {
             if let Some(combined) = self.layout.combine(&consonant, vowel) {
@@ -155,7 +179,7 @@ impl KeyboardEngine {
     #[uniffi::constructor]
     pub fn new() -> Result<Arc<Self>, EngineError> {
         Ok(Arc::new(Self {
-            layout: LayoutDef::load_pm0100(),
+            layout: LayoutDef::load_pm0100()?,
             dict: Dictionary::new()?,
             sandhi: AdhanSandhi::new(),
             state: std::sync::RwLock::new(EngineState {
@@ -168,12 +192,13 @@ impl KeyboardEngine {
         }))
     }
 
-    pub fn toggle_nedil(&self) {
-        self.state.write().unwrap().nedil_active ^= true;
+    pub fn toggle_nedil(&self) -> Result<(), EngineError> {
+        self.write_state()?.nedil_active ^= true;
+        Ok(())
     }
 
     pub fn process_input(&self, key: String) -> Result<String, EngineError> {
-        let mut state = self.state.write().unwrap();
+        let mut state = self.write_state()?;
 
         let vowel = self
             .layout
@@ -195,7 +220,7 @@ impl KeyboardEngine {
     }
 
     pub fn get_suggestions(&self, limit: u32) -> Result<Vec<String>, EngineError> {
-        let state = self.state.read().unwrap();
+        let state = self.read_state()?;
         if state.current_word.is_empty() && state.pending_consonant.is_none() {
             return Ok(Vec::new());
         }
@@ -206,25 +231,27 @@ impl KeyboardEngine {
         Ok(self.dict.suggest_prefix(&prefix, limit)?)
     }
 
-    pub fn get_sandhi_suggestion(&self) -> Option<String> {
-        let state = self.state.read().unwrap();
-        let last_word = state.words.last()?;
+    pub fn get_sandhi_suggestion(&self) -> Result<Option<String>, EngineError> {
+        let state = self.read_state()?;
+        let Some(last_word) = state.words.last() else {
+            return Ok(None);
+        };
         if state.current_word.is_empty() {
-            return None;
+            return Ok(None);
         }
         let result = self.sandhi.analyze(last_word, &state.current_word);
         if result.rule != crate::sandhi::SandhiRule::IyalbuPunarchi
             && result.rule != crate::sandhi::SandhiRule::NoRule
             && result.confidence > 0.6
         {
-            Some(result.output)
+            Ok(Some(result.output))
         } else {
-            None
+            Ok(None)
         }
     }
 
     pub fn accept_suggestion(&self, suggestion: String) -> Result<String, EngineError> {
-        let mut state = self.state.write().unwrap();
+        let mut state = self.write_state()?;
         let current_len = state.current_word.len();
         let buf_len = state.buffer.len();
         if buf_len >= current_len {
@@ -241,51 +268,52 @@ impl KeyboardEngine {
         self.dict.contains_str(&word)
     }
 
-    pub fn translate_current(&self) -> Option<String> {
-        let state = self.state.read().unwrap();
+    pub fn translate_current(&self) -> Result<Option<String>, EngineError> {
+        let state = self.read_state()?;
         if state.current_word.is_empty() {
-            return None;
+            return Ok(None);
         }
-        self.dict.translate_str(&state.current_word)
+        Ok(self.dict.translate_str(&state.current_word))
     }
 
-    pub fn get_buffer(&self) -> String {
-        let state = self.state.read().unwrap();
+    pub fn get_buffer(&self) -> Result<String, EngineError> {
+        let state = self.read_state()?;
         let mut buf = state.buffer.clone();
         if let Some(ref pending) = state.pending_consonant {
             buf.push_str(pending);
         }
-        buf
+        Ok(buf)
     }
 
-    pub fn get_pending(&self) -> Option<String> {
-        self.state.read().unwrap().pending_consonant.clone()
+    pub fn get_pending(&self) -> Result<Option<String>, EngineError> {
+        Ok(self.read_state()?.pending_consonant.clone())
     }
 
-    pub fn get_current_word(&self) -> String {
-        let state = self.state.read().unwrap();
+    pub fn get_current_word(&self) -> Result<String, EngineError> {
+        let state = self.read_state()?;
         let mut word = state.current_word.clone();
         if let Some(ref pending) = state.pending_consonant {
             word.push_str(pending);
         }
-        word
+        Ok(word)
     }
 
-    pub fn is_nedil_active(&self) -> bool {
-        self.state.read().unwrap().nedil_active
+    pub fn is_nedil_active(&self) -> Result<bool, EngineError> {
+        Ok(self.read_state()?.nedil_active)
     }
 
     pub fn dictionary_size(&self) -> u32 {
         self.dict.word_count()
     }
 
-    pub fn reset(&self) {
-        let mut state = self.state.write().unwrap();
+    pub fn reset(&self) -> Result<(), EngineError> {
+        let mut state = self.write_state()?;
         state.buffer.clear();
         state.pending_consonant = None;
         state.nedil_active = false;
         state.words.clear();
         state.current_word.clear();
+        Ok(())
     }
 }
 
@@ -352,9 +380,9 @@ mod tests {
         let eng = KeyboardEngine::new().unwrap();
         eng.process_input("u".to_string()).unwrap(); // த்
         eng.process_input("z".to_string()).unwrap(); // த committed
-        assert_eq!(eng.get_current_word(), "த");
+        assert_eq!(eng.get_current_word().unwrap(), "த");
         eng.process_input("p".to_string()).unwrap(); // ம் pending
-        assert_eq!(eng.get_current_word(), "தம்");
+        assert_eq!(eng.get_current_word().unwrap(), "தம்");
     }
 
     #[test]
@@ -370,7 +398,7 @@ mod tests {
         eng.process_input("z".to_string()).unwrap(); // த
         let result = eng.accept_suggestion("தமிழ்".to_string()).unwrap();
         assert_eq!(result, "தமிழ்");
-        assert_eq!(eng.get_current_word(), "தமிழ்");
+        assert_eq!(eng.get_current_word().unwrap(), "தமிழ்");
     }
 
     #[test]
@@ -379,9 +407,9 @@ mod tests {
         eng.process_input("z".to_string()).unwrap(); // அ
         eng.process_input("q".to_string()).unwrap(); // க் pending
         eng.process_input("clear".to_string()).unwrap();
-        assert_eq!(eng.get_buffer(), "");
-        assert_eq!(eng.get_current_word(), "");
-        assert!(eng.get_pending().is_none());
+        assert_eq!(eng.get_buffer().unwrap(), "");
+        assert_eq!(eng.get_current_word().unwrap(), "");
+        assert!(eng.get_pending().unwrap().is_none());
     }
 
     #[test]
@@ -389,7 +417,81 @@ mod tests {
         let eng = KeyboardEngine::new().unwrap();
         eng.process_input("i".to_string()).unwrap(); // ந்
         eng.process_input("z".to_string()).unwrap(); // ந
-        let buf = eng.get_buffer();
+        let buf = eng.get_buffer().unwrap();
         assert!(!buf.is_empty());
+    }
+
+    #[test]
+    fn test_poisoned_state_lock_returns_error() {
+        let eng = KeyboardEngine::new().unwrap();
+        let eng_clone = Arc::clone(&eng);
+        let _ = std::thread::spawn(move || {
+            let _guard = eng_clone.state.write().unwrap();
+            panic!("poison engine state lock");
+        })
+        .join();
+
+        assert!(matches!(
+            eng.toggle_nedil(),
+            Err(EngineError::LockPoisoned { .. })
+        ));
+        assert!(matches!(
+            eng.process_input("z".to_string()),
+            Err(EngineError::LockPoisoned { .. })
+        ));
+        assert!(matches!(
+            eng.get_suggestions(5),
+            Err(EngineError::LockPoisoned { .. })
+        ));
+        assert!(matches!(
+            eng.get_sandhi_suggestion(),
+            Err(EngineError::LockPoisoned { .. })
+        ));
+        assert!(matches!(
+            eng.accept_suggestion("தமிழ்".to_string()),
+            Err(EngineError::LockPoisoned { .. })
+        ));
+        assert!(matches!(
+            eng.translate_current(),
+            Err(EngineError::LockPoisoned { .. })
+        ));
+        assert!(matches!(
+            eng.get_buffer(),
+            Err(EngineError::LockPoisoned { .. })
+        ));
+        assert!(matches!(
+            eng.get_pending(),
+            Err(EngineError::LockPoisoned { .. })
+        ));
+        assert!(matches!(
+            eng.get_current_word(),
+            Err(EngineError::LockPoisoned { .. })
+        ));
+        assert!(matches!(
+            eng.is_nedil_active(),
+            Err(EngineError::LockPoisoned { .. })
+        ));
+        assert!(matches!(eng.reset(), Err(EngineError::LockPoisoned { .. })));
+    }
+
+    #[test]
+    fn test_layout_error_maps_to_engine_error() {
+        let layout_err = LayoutDef::from_json("{ invalid json").unwrap_err();
+        assert!(matches!(
+            EngineError::from(layout_err),
+            EngineError::LayoutInit { .. }
+        ));
+    }
+
+    #[test]
+    fn test_dictionary_error_maps_to_engine_error() {
+        let dict_err = match Dictionary::from_json("{ invalid json") {
+            Ok(_) => panic!("expected InvalidJson error"),
+            Err(err) => err,
+        };
+        assert!(matches!(
+            EngineError::from(dict_err),
+            EngineError::Dictionary { .. }
+        ));
     }
 }
